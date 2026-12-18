@@ -1,10 +1,12 @@
-const CACHE_NAME = "voicecal-shell-v4";
+const CACHE_NAME = "voicecal-shell-v5";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./css/styles.css",
   "./assets/icon.svg",
+  "./assets/apple-touch-icon.png",
+  "./assets/icon-512.png",
   "./js/app.js",
   "./js/storage.js",
   "./js/speech.js",

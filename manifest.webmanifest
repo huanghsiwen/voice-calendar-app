@@ -1,0 +1,18 @@
+{
+  "name": "语历 VoiceCal — 语音智能行事历",
+  "short_name": "VoiceCal",
+  "description": "使用语音快速输入日程，结合 Gemini AI 智能解析并自动存入 Google 行事历。",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f6f7fb",
+  "theme_color": "#4f46e5",
+  "lang": "zh-TW",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

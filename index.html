@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#4f46e5" />
+  <title>语历 VoiceCal — 语音智能行事历</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="stylesheet" href="./css/styles.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <!-- Top Header -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="./assets/icon.svg" alt="VoiceCal" />
+        <div>
+          <div class="brand-title">语历 VoiceCal</div>
+          <div class="brand-sub">语音输入 → AI 智能解析 → 自动存入 Google 行事历</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="toggle-pill" title="开启后，语音解析完成将自动写入已连结的 Google 行事历">
+          <input type="checkbox" id="autoSaveToggle" />
+          <span>语音后自动存入</span>
+        </label>
+
+        <select id="calendarSelect" class="select-compact hidden" aria-label="选择目标行事历"></select>
+
+        <button id="googleAuthBtn" class="btn" type="button">
+          <span id="googleDot" class="status-dot"></span>
+          <span id="googleAuthLabel">连结 Google 行事历</span>
+        </button>
+
+        <button id="openSettingsBtn" class="btn" type="button">
+          ⚙️ 设定与教学
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="container">
+    <!-- Left Column: Voice Studio + Parsed Staging -->
+    <section>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">🎙️ 语音快速记日程</h2>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span id="parserModeBadge" class="badge badge-local">本地解析模式</span>
+            <select id="speechLangSelect" class="select-compact" aria-label="语音辨识语言">
+              <option value="zh-TW">繁體中文 (台灣)</option>
+              <option value="zh-CN">简体中文 (普通话)</option>
+              <option value="zh-HK">廣東話 (香港)</option>
+              <option value="en-US">English (US)</option>
+              <option value="ja-JP">日本語</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="statusBanner" class="banner banner-info hidden">
+          <span id="statusBannerText"></span>
+          <button id="closeBannerBtn" class="btn btn-sm btn-ghost" type="button">✕</button>
+        </div>
+
+        <div class="voice-hero">
+          <div id="micStage" class="mic-stage">
+            <div class="mic-ring"></div>
+            <div class="mic-ring-2"></div>
+            <button id="micBtn" class="mic-btn" type="button" aria-label="开始或停止语音输入">
+              <svg id="micIcon" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" x2="12" y1="19" y2="22"/>
+              </svg>
+            </button>
+          </div>
+          <div id="micStatus" class="mic-status">点击麦克风开始说话</div>
+          <div class="mic-hint">快捷键：按空白键（Space）开始／停止录音；说出事件时间、地点与事项即可自动解析</div>
+
+          <div class="transcript-wrap">
+            <textarea
+              id="transcriptInput"
+              class="transcript-box"
+              placeholder="语音辨识结果会即时显示在这里，也可以直接打字或修改内容……&#10;例如：明天下午三点半在星巴克和王小明讨论专案，提前15分钟提醒"
+            ></textarea>
+            <div id="interimPreview" class="interim-preview"></div>
+            <div class="transcript-actions">
+              <button id="clearTranscriptBtn" class="btn btn-sm btn-ghost" type="button">清空文字</button>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <button id="parseBtn" class="btn btn-primary" type="button">✨ 解析日程</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="examples-bar">
+            <div class="examples-label">快速体验范例（点一下即可测试解析）：</div>
+            <div class="chips" id="exampleChips">
+              <button type="button" class="chip" data-text="明天下午三点半在星巴克和王小明开会讨论专案，提前15分钟提醒">明天下午三点半开会</button>
+              <button type="button" class="chip" data-text="这周五晚上七点家庭聚餐两小时，地点在鼎泰丰">这周五晚上七点聚餐</button>
+              <button type="button" class="chip" data-text="下周一上午十点看牙医，下午两点交专案报告">一句话建两个日程</button>
+              <button type="button" class="chip" data-text="每周三上午九点半产品周会，邀请 alice@example.com">每周重复 + 邀请与会者</button>
+              <button type="button" class="chip" data-text="30分钟后提醒我回复客户邮件">30分钟后提醒</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Staged / Parsed Events Card -->
+      <div id="stagedSection" class="card hidden">
+        <div class="card-header">
+          <h2 class="card-title">
+            📋 解析结果确认
+            <span id="stagedCountBadge" class="badge badge-ai">0 笔</span>
+          </h2>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="saveAllBtn" class="btn btn-primary btn-sm hidden" type="button">
+              全部存入 Google 行事历
+            </button>
+            <button id="clearStagedBtn" class="btn btn-sm btn-ghost" type="button">全部清除</button>
+          </div>
+        </div>
+        <div id="stagedList" class="staged-list"></div>
+      </div>
+    </section>
+
+    <!-- Right Column: History & Upcoming Google Calendar Events -->
+    <aside>
+      <div class="card">
+        <div class="tabs" role="tablist">
+          <button id="tabHistoryBtn" class="tab-btn active" type="button" role="tab" aria-selected="true">
+            🕘 建立记录
+          </button>
+          <button id="tabUpcomingBtn" class="tab-btn" type="button" role="tab" aria-selected="false">
+            📅 Google 即将到来
+          </button>
+        </div>
+
+        <!-- History Panel -->
+        <div id="historyPanel">
+          <div class="card-header" style="margin-bottom:10px;">
+            <span class="helper-text">记录每次语音建立的日程</span>
+            <button id="clearHistoryBtn" class="btn btn-sm btn-ghost" type="button">清除记录</button>
+          </div>
+          <div id="historyList" class="list-stack"></div>
+        </div>
+
+        <!-- Upcoming Panel -->
+        <div id="upcomingPanel" class="hidden">
+          <div class="card-header" style="margin-bottom:10px;">
+            <span id="upcomingCalName" class="helper-text">尚未连结 Google 行事历</span>
+            <button id="refreshUpcomingBtn" class="btn btn-sm" type="button">↻ 重新整理</button>
+          </div>
+          <div id="upcomingList" class="list-stack"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Settings & Setup Guide Modal -->
+  <div id="settingsModal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+      <div class="modal-header">
+        <h3 id="settingsModalTitle" class="modal-title">⚙️ 设定与 API 串接教学</h3>
+        <button id="closeSettingsBtn" class="btn btn-sm btn-ghost" type="button">✕</button>
+      </div>
+
+      <div class="tabs">
+        <button id="modalTabConfig" class="tab-btn active" type="button">基本与 API 设定</button>
+        <button id="modalTabSync" class="tab-btn" type="button">📱 同步到手机</button>
+        <button id="modalTabGuide" class="tab-btn" type="button">一步步设定教学</button>
+      </div>
+
+      <!-- Tab 1: Config -->
+      <form id="settingsForm">
+        <div class="form-grid">
+          <div class="field full">
+            <label for="geminiKeyInput">Gemini API Key（选填，用于 AI 智能语义解析）</label>
+            <div class="input-row">
+              <input id="geminiKeyInput" type="password" placeholder="AIza..." autocomplete="off" />
+              <button id="testGeminiBtn" class="btn btn-sm" type="button">测试连线</button>
+            </div>
+            <span id="geminiTestResult" class="helper-text">仅储存在您的浏览器 localStorage，不会上传至任何第三方伺服器。</span>
+          </div>
+
+          <div class="field">
+            <label for="geminiModelSelect">Gemini 模型</label>
+            <div class="input-row">
+              <select id="geminiModelSelect" style="flex:1;min-width:0;">
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（推荐・快速精准）</option>
+                <option value="gemini-3.8-flash">gemini-3.8-flash（进阶工作流）</option>
+                <option value="gemini-4-neon">gemini-4-neon（高阶推理）</option>
+                <option value="gemini-4-hydrogen">gemini-4-hydrogen（复杂任务）</option>
+              </select>
+              <button id="refreshModelsBtn" class="btn btn-sm" type="button" title="从您的 API Key 载入可用模型清单">↻</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="defaultDurationInput">预设日程长度（分钟）</label>
+            <input id="defaultDurationInput" type="number" min="5" max="720" step="5" value="60" />
+          </div>
+
+          <div class="field full">
+            <label for="googleClientIdInput">Google OAuth Client ID（用于自动写入 Google 行事历）</label>
+            <input
+              id="googleClientIdInput"
+              type="text"
+              placeholder="xxxxxxxxxxxx-xxxxxxxxxxxxxxxx.apps.googleusercontent.com"
+              autocomplete="off"
+            />
+            <span class="helper-text">若暂未设定，仍可使用「网页一键新增」与「下载 .ics」功能。</span>
+          </div>
+
+          <div class="field">
+            <label for="defaultReminderInput">预设提醒（提前分钟数，0 为不设）</label>
+            <input id="defaultReminderInput" type="number" min="0" max="10080" step="5" value="15" />
+          </div>
+
+          <div class="field" style="justify-content:flex-end;">
+            <label class="inline-check" style="margin-bottom:8px;">
+              <input id="modalAutoSaveCheck" type="checkbox" />
+              <span>语音辨识后直接自动存入 Google 行事历</span>
+            </label>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;">
+          <button id="cancelSettingsBtn" class="btn" type="button">取消</button>
+          <button type="submit" class="btn btn-primary">储存设定</button>
+        </div>
+      </form>
+
+      <!-- Tab 2: Mobile Sync -->
+      <div id="mobileSyncPane" class="hidden">
+        <div class="guide-step">
+          <h4>📤 电脑配置一键同步到手机（免手动输入 Key）</h4>
+          <p class="helper-text" style="margin:0 0 10px;">
+            填入你部署后的 HTTPS 网址，即可本地生成二维码；手机扫码打开后会自动导入 Gemini API Key、Google Client ID 等全部设定。
+          </p>
+
+          <div class="field" style="margin-bottom:10px;">
+            <label for="mobileDeployUrlInput">手机访问网址（GitHub Pages / Cloudflare / Netlify 的 HTTPS 网址）</label>
+            <input
+              id="mobileDeployUrlInput"
+              type="url"
+              placeholder="https://你的用户名.github.io/voice-calendar-app/"
+              autocomplete="off"
+            />
+          </div>
+
+          <div id="syncQrWrap" class="sync-qr-wrap">
+            <div id="syncQrBox" class="sync-qr-box"></div>
+            <div id="syncQrHint" class="helper-text" style="text-align:center;"></div>
+          </div>
+
+          <div class="sync-actions">
+            <button id="copySyncUrlBtn" class="btn btn-primary btn-sm" type="button">📋 复制同步链接</button>
+            <button id="copySyncCodeBtn" class="btn btn-sm" type="button">🔑 复制纯配置码</button>
+          </div>
+          <div class="helper-text" style="margin-top:8px;">
+            🔒 二维码完全在本地生成，配置仅存于 <code>#sync=</code> 片段中，不会发送到任何服务器；手机导入后会自动清除地址栏里的密钥。
+          </div>
+        </div>
+
+        <div class="guide-step">
+          <h4>📥 粘贴配置码 / 同步链接导入（手机端使用）</h4>
+          <div class="field">
+            <label for="importSyncInput">粘贴从电脑复制的同步链接或 <code>VC1.</code> 配置码</label>
+            <textarea
+              id="importSyncInput"
+              rows="2"
+              placeholder="例如：VC1.eyJrIjoi... 或 https://.../#sync=VC1...."
+            ></textarea>
+          </div>
+          <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+            <button id="importSyncBtn" class="btn btn-primary btn-sm" type="button">✨ 立即导入配置</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Setup Guide -->
+      <div id="setupGuidePane" class="hidden">
+        <div class="guide-step">
+          <h4>步骤 1：取得免费 Gemini API Key（约 1 分钟）</h4>
+          <ol>
+            <li>前往 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> 并登入 Google 帐号。</li>
+            <li>点选 <strong>Create API key</strong> 建立一组金钥并复制。</li>
+            <li>切回「基本与 API 设定」贴上并按「测试连线」即可启用 AI 解析。</li>
+          </ol>
+        </div>
+
+        <div class="guide-step">
+          <h4>步骤 2：设定 Google 行事历自动写入（约 3 分钟）</h4>
+          <ol>
+            <li>前往 <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a> 建立新专案（例如 <code>VoiceCal</code>）。</li>
+            <li>到 <strong>API 和服务 → 程式库</strong>，搜寻并启用 <strong>Google Calendar API</strong>。</li>
+            <li>到 <strong>Google Auth Platform → 对象（Audience）</strong>，将自己的 Gmail 加入 <strong>测试使用者</strong>。</li>
+            <li>到 <strong>用户端（Clients）→ 建立 OAuth 用户端 ID</strong>，应用程式类型选 <strong>网页应用程式（Web application）</strong>。</li>
+            <li>在「已授权的 JavaScript 来源（Authorized JavaScript origins）」填入下方目前网址：</li>
+          </ol>
+          <div class="code-copy-row">
+            <span id="currentOriginText">http://localhost:8765</span>
+            <button id="copyOriginBtn" class="btn btn-sm" type="button">复制网址</button>
+          </div>
+          <ol start="6" style="margin-top:8px;">
+            <li>建立后复制 <strong>用户端 ID（Client ID）</strong> 贴到「基本与 API 设定」，再点上方「连结 Google 行事历」授权即可！</li>
+          </ol>
+        </div>
+
+        <div class="guide-step">
+          <h4>步骤 3：一键部署到 GitHub Pages 给手机用（PWA 安装）</h4>
+          <ol>
+            <li>专案已内建 <code>.github/workflows/deploy-pages.yml</code> 自动部署设定。</li>
+            <li>在 GitHub 建立新的公开 Repository（例如 <code>voice-calendar-app</code>）并将本资料夹 <code>git push</code> 上去。</li>
+            <li>在 Repository 的 <strong>Settings → Pages → Build and deployment</strong> 将 Source 设为 <strong>GitHub Actions</strong>，约 30 秒即可获得免费 HTTPS 网址（<code>https://你的帐号.github.io/voice-calendar-app/</code>）。</li>
+            <li>把该 HTTPS 网址加到 Google OAuth 的「已授权的 JavaScript 来源」，再用手机 Chrome / Safari 开启点「加到主画面」即可当原生 App 使用！</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

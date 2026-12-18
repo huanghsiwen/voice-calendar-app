@@ -10,7 +10,7 @@ import {
 } from "./storage.js";
 import { renderQrSvg } from "./qrCode.js";
 import { VoiceRecorder } from "./speech.js";
-import { fetchAvailableGeminiModels, parseTranscriptToEvents, testGeminiApiKey } from "./geminiParser.js";
+import { fetchAvailableGeminiModels, parseAudioToEvents, parseTranscriptToEvents, testGeminiApiKey } from "./geminiParser.js";
 import { buildGoogleQuickAddUrl, GoogleCalendarClient } from "./googleCalendar.js";
 import { downloadIcsFile } from "./icsExport.js";
 
@@ -42,6 +42,7 @@ const els = {
   openSettingsBtn: document.getElementById("openSettingsBtn"),
 
   parserModeBadge: document.getElementById("parserModeBadge"),
+  voiceModeSelect: document.getElementById("voiceModeSelect"),
   speechLangSelect: document.getElementById("speechLangSelect"),
   statusBanner: document.getElementById("statusBanner"),
   statusBannerText: document.getElementById("statusBannerText"),
@@ -105,9 +106,15 @@ const els = {
 
 // --- Voice Recorder ---
 const recorder = new VoiceRecorder({
-  onStart: () => {
+  onStatus: (text) => {
+    els.micStatus.textContent = text;
+  },
+  onStart: (engine) => {
     els.micStage.classList.add("recording");
-    els.micStatus.textContent = "正在聆听…说完后再次点击或按空白键结束";
+    els.micStatus.textContent =
+      engine === "audio"
+        ? "🔴 正在录音（AI 直传模式）…说完后再次点击麦克风停止"
+        : "🔴 正在聆听…说完后再次点击结束";
     els.interimPreview.textContent = "";
     hideBanner();
   },
@@ -134,9 +141,28 @@ const recorder = new VoiceRecorder({
       handleParseTranscript(combined.trim(), { fromVoice: true });
     }
   },
-  onError: (msg) => {
+  onAudioReady: (audioBlob) => {
+    handleParseAudioBlob(audioBlob);
+  },
+  onError: (msg, info = {}) => {
     els.micStage.classList.remove("recording");
+    els.micStage.style.setProperty("--mic-level", "0");
     els.micStatus.textContent = "点击麦克风开始说话";
+    const hasKey = Boolean((settings.geminiApiKey || "").trim());
+    if (
+      info?.suggestAudioFallback &&
+      settings.voiceMode !== "audio" &&
+      hasKey &&
+      VoiceRecorder.isAudioRecordSupported()
+    ) {
+      settings = saveSettings({ voiceMode: "audio" });
+      if (els.voiceModeSelect) els.voiceModeSelect.value = "audio";
+      showBanner(
+        "检测到当前手机浏览器内置语音识别受限，已自动为你切换为「🤖 AI 录音直传」模式！请再点一次麦克风说话，说完点停止即可由 Gemini 直接识别。",
+        "info"
+      );
+      return;
+    }
     showBanner(msg, "danger");
   }
 });
@@ -182,6 +208,9 @@ function showToast(message, { undoAction, duration = 4500 } = {}) {
 function syncSettingsUI() {
   els.autoSaveToggle.checked = Boolean(settings.autoSave);
   els.speechLangSelect.value = settings.speechLang || "zh-TW";
+  if (els.voiceModeSelect) {
+    els.voiceModeSelect.value = settings.voiceMode || "auto";
+  }
 
   if ((settings.geminiApiKey || "").trim()) {
     els.parserModeBadge.textContent = `✨ Gemini AI (${settings.geminiModel || "gemini-3.5-flash-lite"})`;
@@ -329,6 +358,56 @@ async function handleParseTranscript(text, { fromVoice = false } = {}) {
     isParsing = false;
     els.parseBtn.disabled = false;
     els.parseBtn.textContent = "✨ 解析日程";
+  }
+}
+
+async function handleParseAudioBlob(audioBlob) {
+  if (isParsing) return;
+  isParsing = true;
+  els.parseBtn.disabled = true;
+  els.parseBtn.textContent = "AI 识别语音中…";
+  els.micStatus.textContent = "🤖 Gemini 正在听写并解析日程…";
+  hideBanner();
+
+  try {
+    const result = await parseAudioToEvents(audioBlob, settings);
+    if (result.transcript) {
+      els.transcriptInput.value = result.transcript;
+    }
+    if (result.warning) {
+      showBanner(result.warning, "warning");
+    }
+    if (!result.events || result.events.length === 0) {
+      showBanner(
+        result.transcript
+          ? `已转写「${result.transcript}」，但未解析出日程时间，请在文字框补充后再点解析。`
+          : "未能听清语音内容，请靠近麦克风再试一次。",
+        "warning"
+      );
+      return;
+    }
+
+    stagedEvents = result.events.map((ev, idx) => ({
+      ...ev,
+      _localId: `stage_${Date.now()}_${idx}`
+    }));
+    renderStagedEvents();
+
+    if (settings.autoSave && gcal.isSignedIn()) {
+      await saveAllStagedToGoogle({ isAuto: true });
+    } else if (settings.autoSave && !gcal.isSignedIn()) {
+      showBanner(
+        "已通过 AI 语音识别并解析完成！连结 Google 行事历后可自动存入，或直接使用下方「网页一键新增」。",
+        "info"
+      );
+    }
+  } catch (err) {
+    showBanner(`AI 语音识别失败：${err.message || err}`, "danger");
+  } finally {
+    isParsing = false;
+    els.parseBtn.disabled = false;
+    els.parseBtn.textContent = "✨ 解析日程";
+    els.micStatus.textContent = "点击麦克风开始说话";
   }
 }
 
@@ -889,14 +968,31 @@ function escapeAttr(str) {
   return escapeHtml(str).replace(/'/g, "&#39;");
 }
 
-// --- Event Listeners ---
-els.micBtn.addEventListener("click", () => {
-  if (recorder.isRecording) {
+function toggleVoiceRecording() {
+  if (recorder.isRecording || recorder.isStarting) {
     recorder.stop();
   } else {
-    recorder.start(settings.speechLang || "zh-TW");
+    const mode = settings.voiceMode || "auto";
+    const hasGeminiKey = Boolean((settings.geminiApiKey || "").trim());
+    if (mode === "audio" && !hasGeminiKey) {
+      showBanner("「🤖 AI 录音直传」模式需要先在右上角「设定与教学」填入 Gemini API Key。", "warning");
+      return;
+    }
+    recorder.start(settings.speechLang || "zh-TW", { mode, hasGeminiKey });
   }
-});
+}
+
+// --- Event Listeners ---
+els.micBtn.addEventListener("click", toggleVoiceRecording);
+
+if (els.voiceModeSelect) {
+  els.voiceModeSelect.addEventListener("change", () => {
+    settings = saveSettings({ voiceMode: els.voiceModeSelect.value });
+    if (settings.voiceMode === "audio") {
+      showToast("已切换为「🤖 AI 录音直传」：点麦克风说话，说完再点一次停止");
+    }
+  });
+}
 
 els.speechLangSelect.addEventListener("change", () => {
   settings = saveSettings({ speechLang: els.speechLangSelect.value });
@@ -1122,11 +1218,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   e.preventDefault();
-  if (recorder.isRecording) {
-    recorder.stop();
-  } else {
-    recorder.start(settings.speechLang || "zh-TW");
-  }
+  toggleVoiceRecording();
 });
 
 // --- Init ---
@@ -1136,11 +1228,14 @@ function init() {
   syncGoogleAuthUI();
   renderHistory();
 
-  if (!VoiceRecorder.isSupported()) {
+  if (!VoiceRecorder.isSupported() && !VoiceRecorder.isAudioRecordSupported()) {
     showBanner(
-      "提醒：目前浏览器不支援 Web Speech API 语音辨识，请使用最新版 Chrome、Edge 或 Safari（仍可透过下方文字框测试解析）。",
+      "提醒：目前浏览器不支援语音输入，请使用最新版 Chrome、Edge 或 Safari（仍可透过下方文字框测试解析）。",
       "warning"
     );
+  } else if (!VoiceRecorder.isSupported() && (settings.geminiApiKey || "").trim()) {
+    settings = saveSettings({ voiceMode: "audio" });
+    if (els.voiceModeSelect) els.voiceModeSelect.value = "audio";
   }
 
   if (gcal.isSignedIn()) {

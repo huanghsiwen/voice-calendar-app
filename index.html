@@ -55,6 +55,10 @@
           <h2 class="card-title">🎙️ 语音快速记日程</h2>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span id="parserModeBadge" class="badge badge-local">本地解析模式</span>
+            <select id="voiceModeSelect" class="select-compact" aria-label="语音输入模式" title="若安卓浏览器内置语音无反应，请切到「AI 录音直传」">
+              <option value="auto">🎙️ 语音：自动</option>
+              <option value="audio">🤖 AI 录音直传（安卓推荐）</option>
+            </select>
             <select id="speechLangSelect" class="select-compact" aria-label="语音辨识语言">
               <option value="zh-TW">繁體中文 (台灣)</option>
               <option value="zh-CN">简体中文 (普通话)</option>

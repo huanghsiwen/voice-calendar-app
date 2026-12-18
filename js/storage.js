@@ -7,6 +7,7 @@ export const DEFAULT_SETTINGS = {
   geminiModel: "gemini-3.5-flash-lite",
   googleClientId: "",
   speechLang: "zh-TW",
+  voiceMode: "auto",
   defaultDurationMinutes: 60,
   defaultReminderMinutes: 15,
   autoSave: false,

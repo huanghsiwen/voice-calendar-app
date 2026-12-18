@@ -153,6 +153,179 @@ export async function parseTranscriptToEvents(transcript, settings) {
   }
 }
 
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || "");
+      const idx = result.indexOf(",");
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("无法读取录音数据"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function cleanAudioMimeType(rawMime) {
+  const base = String(rawMime || "audio/webm").split(";")[0].trim().toLowerCase();
+  if (base === "audio/webm" || base === "audio/mp4" || base === "audio/ogg" || base === "audio/wav" || base === "audio/mpeg") {
+    return base;
+  }
+  return "audio/webm";
+}
+
+/**
+ * Directly transcribe and parse a recorded audio Blob into calendar events using Gemini Multimodal Audio.
+ * Works on any Android/iOS browser even when Web Speech API / Google Speech Services is unavailable.
+ */
+export async function parseAudioToEvents(audioBlob, settings) {
+  const apiKey = (settings.geminiApiKey || "").trim();
+  if (!apiKey) {
+    return {
+      transcript: "",
+      events: [],
+      engine: "none",
+      warning: "「AI 录音直传」模式需要先在右上角「设定与教学」填入 Gemini API Key。"
+    };
+  }
+
+  const now = new Date();
+  const defaultDuration = Number(settings.defaultDurationMinutes) || 60;
+  const defaultReminder =
+    settings.defaultReminderMinutes != null ? Number(settings.defaultReminderMinutes) : 15;
+  const model = settings.geminiModel || "gemini-3.5-flash-lite";
+  const tz = getTimeZoneName();
+  const todayStr = formatLocalDate(now);
+  const nowTimeStr = formatLocalTime(now);
+  const weekdayStr = WEEKDAY_NAMES[now.getDay()];
+
+  const base64Audio = await blobToBase64(audioBlob);
+  const mimeType = cleanAudioMimeType(audioBlob.type);
+
+  const prompt = [
+    "你是一位精准的行事历助理。请聆听这段语音录音，先准确转写成文字（transcript），再将其解析成一个或多个结构化的行事历事件（events）。",
+    `目前本地日期：${todayStr}（${weekdayStr}）`,
+    `目前本地时间：${nowTimeStr}`,
+    `本地时区：${tz}`,
+    `预设事件长度：${defaultDuration} 分钟`,
+    `预设提醒时间：提前 ${defaultReminder} 分钟`,
+    `使用者偏好语言：${settings.speechLang || "zh-TW"}`,
+    "",
+    "解析规则：",
+    "1. transcript 字段请忠实转写使用者说的内容（若无清晰语音则回传空字串）。",
+    "2. 如果一句话提到多个不同时间或事项，请拆分为多个 events 项目。",
+    "3. 所有相对时间（例如「明天」「后天」「这周五」「下周一」「两小时后」）请根据目前本地日期与时间精确换算为 YYYY-MM-DD 与 24 小时制 HH:mm。",
+    "4. 标题（title）请简洁清晰，去除日期时间、地点与「帮我记一下」等口语赘字；保持使用者原本的语言。",
+    "5. 若未提到结束时间，请自动加上预设事件长度；若只提到日期且像是整天事项则 allDay 设为 true。",
+    "6. 若未明确提及地点或备注，请回传空字串；若提到提前多久提醒，请换算为分钟整数（reminderMinutes）。",
+    "7. 若提到重复周期（每天/每周/工作日/每月/每年），请设定 recurrence 为 NONE | DAILY | WEEKLY | WEEKDAYS | MONTHLY | YEARLY，若有结束日期请填 recurrenceUntil（YYYY-MM-DD，否则空字串）。",
+    "8. 若提到受邀者电子邮件信箱，请填入 attendees 字串阵列（仅放合法 Email）。"
+  ].join("\n");
+
+  const body = {
+    contents: [
+      {
+        role: "user",
+        parts: [
+          { text: prompt },
+          {
+            inlineData: {
+              mimeType,
+              data: base64Audio
+            }
+          }
+        ]
+      }
+    ],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: {
+          transcript: { type: "STRING", description: "Transcribed speech text" },
+          events: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                title: { type: "STRING" },
+                date: { type: "STRING", description: "Start date YYYY-MM-DD" },
+                endDate: { type: "STRING", description: "End date YYYY-MM-DD" },
+                startTime: { type: "STRING", description: "24h HH:mm" },
+                endTime: { type: "STRING", description: "24h HH:mm" },
+                allDay: { type: "BOOLEAN" },
+                location: { type: "STRING" },
+                description: { type: "STRING" },
+                reminderMinutes: { type: "INTEGER" },
+                recurrence: {
+                  type: "STRING",
+                  enum: ["NONE", "DAILY", "WEEKLY", "WEEKDAYS", "MONTHLY", "YEARLY"]
+                },
+                recurrenceUntil: { type: "STRING", description: "Optional end date YYYY-MM-DD" },
+                attendees: {
+                  type: "ARRAY",
+                  items: { type: "STRING" }
+                }
+              },
+              required: ["title", "date", "startTime", "endTime", "allDay"]
+            }
+          }
+        },
+        required: ["transcript", "events"]
+      }
+    }
+  };
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+
+  if (!resp.ok) {
+    const errData = await resp.json().catch(() => ({}));
+    const detail = errData?.error?.message || `HTTP ${resp.status}`;
+    throw new Error(detail);
+  }
+
+  const data = await resp.json();
+  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) {
+    throw new Error("Gemini 未回传音频解析结果");
+  }
+
+  const parsedJson = JSON.parse(rawText);
+  const transcript = String(parsedJson?.transcript || "").trim();
+  const items = Array.isArray(parsedJson?.events) ? parsedJson.events : [];
+
+  if (items.length === 0 && transcript) {
+    const fallbackEvents = parseWithLocalRules(transcript, {
+      now,
+      defaultDurationMinutes: defaultDuration,
+      defaultReminderMinutes: defaultReminder
+    });
+    return {
+      transcript,
+      events: fallbackEvents,
+      engine: "local",
+      warning: null
+    };
+  }
+
+  const normalized = items.map((ev) =>
+    normalizeEvent(ev, transcript || "语音录音", todayStr, defaultDuration, defaultReminder)
+  );
+  return {
+    transcript,
+    events: normalized,
+    engine: "gemini",
+    warning: null
+  };
+}
+
 function normalizeEvent(ev, transcript, todayStr, defaultDuration, defaultReminder) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(ev.date || "") ? ev.date : todayStr;
   const allDay = Boolean(ev.allDay);

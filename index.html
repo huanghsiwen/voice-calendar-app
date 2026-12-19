@@ -48,8 +48,26 @@
 
   <!-- Main Workspace -->
   <main class="container">
-    <!-- Left Column: Voice Studio + Parsed Staging -->
+    <!-- Left Column: Top Quick-Save Bar + Voice Studio + Parsed Staging -->
     <section>
+      <div id="topSaveBar" class="top-save-bar hidden" role="region" aria-label="快速存入行事历">
+        <div class="top-save-info">
+          <strong id="topSaveTitle">📋 已解析日程</strong>
+          <span id="topSaveSummary" class="top-save-summary"></span>
+        </div>
+        <div class="top-save-actions">
+          <button id="topSaveBtn" class="btn btn-primary" type="button">
+            📅 存入 Google 行事历
+          </button>
+          <button id="topScrollEditBtn" class="btn btn-sm" type="button">
+            ✏️ 查看/修改
+          </button>
+          <button id="topClearBtn" class="btn btn-sm btn-ghost" type="button">
+            清除
+          </button>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">🎙️ 语音快速记日程</h2>

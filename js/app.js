@@ -29,6 +29,7 @@ let stagedEvents = [];
 let historyItems = loadHistory();
 let calendars = [];
 let isParsing = false;
+let isSavingAll = false;
 
 const gcal = new GoogleCalendarClient();
 
@@ -56,6 +57,13 @@ const els = {
   clearTranscriptBtn: document.getElementById("clearTranscriptBtn"),
   parseBtn: document.getElementById("parseBtn"),
   exampleChips: document.getElementById("exampleChips"),
+
+  topSaveBar: document.getElementById("topSaveBar"),
+  topSaveTitle: document.getElementById("topSaveTitle"),
+  topSaveSummary: document.getElementById("topSaveSummary"),
+  topSaveBtn: document.getElementById("topSaveBtn"),
+  topScrollEditBtn: document.getElementById("topScrollEditBtn"),
+  topClearBtn: document.getElementById("topClearBtn"),
 
   stagedSection: document.getElementById("stagedSection"),
   stagedCountBadge: document.getElementById("stagedCountBadge"),
@@ -412,7 +420,31 @@ async function handleParseAudioBlob(audioBlob) {
 }
 
 // --- Render Staged Event Editors ---
+function updateTopSaveBar() {
+  if (stagedEvents.length === 0) {
+    els.topSaveBar.classList.add("hidden");
+    return;
+  }
+  els.topSaveBar.classList.remove("hidden");
+  const first = stagedEvents[0];
+  const timeText = first.allDay
+    ? `${first.date} 全天`
+    : `${first.date} ${first.startTime}–${first.endTime}`;
+  if (stagedEvents.length === 1) {
+    els.topSaveTitle.textContent = `📋 待存入：${first.title || "新日程"}`;
+    els.topSaveSummary.textContent = `🕒 ${timeText}${first.location ? ` · 📍 ${first.location}` : ""}`;
+    els.topSaveBtn.textContent = "📅 存入 Google 行事历";
+    els.saveAllBtn.textContent = "📅 存入 Google 行事历";
+  } else {
+    els.topSaveTitle.textContent = `📋 待存入 ${stagedEvents.length} 笔日程`;
+    els.topSaveSummary.textContent = `首笔：${first.title || "新日程"}（${timeText}）等`;
+    els.topSaveBtn.textContent = `📅 全部存入 Google 行事历 (${stagedEvents.length})`;
+    els.saveAllBtn.textContent = `📅 全部存入 Google 行事历 (${stagedEvents.length})`;
+  }
+}
+
 function renderStagedEvents() {
+  updateTopSaveBar();
   if (stagedEvents.length === 0) {
     els.stagedSection.classList.add("hidden");
     els.stagedList.innerHTML = "";
@@ -421,7 +453,11 @@ function renderStagedEvents() {
 
   els.stagedSection.classList.remove("hidden");
   els.stagedCountBadge.textContent = `${stagedEvents.length} 笔`;
-  els.saveAllBtn.classList.toggle("hidden", stagedEvents.length < 2);
+  els.saveAllBtn.classList.remove("hidden");
+  els.saveAllBtn.textContent =
+    stagedEvents.length === 1
+      ? "📅 存入 Google 行事历"
+      : `📅 全部存入 Google 行事历 (${stagedEvents.length})`;
   els.stagedList.innerHTML = "";
 
   stagedEvents.forEach((ev, index) => {
@@ -444,6 +480,21 @@ function renderStagedEvents() {
           <input type="checkbox" data-field="allDay" ${ev.allDay ? "checked" : ""} />
           <span>全天事件</span>
         </label>
+      </div>
+
+      <div class="event-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-action="save-google">
+          📅 存入 Google 行事历
+        </button>
+        <button type="button" class="btn btn-sm" data-action="quick-google">
+          ↗ 网页一键新增
+        </button>
+        <button type="button" class="btn btn-sm" data-action="download-ics">
+          ⬇ 下载 .ics
+        </button>
+        <button type="button" class="btn btn-sm btn-danger-soft" data-action="remove" style="margin-left:auto;">
+          移除
+        </button>
       </div>
 
       <div class="form-grid">
@@ -514,21 +565,6 @@ function renderStagedEvents() {
           <textarea rows="2" data-field="description">${escapeHtml(ev.description || "")}</textarea>
         </div>
       </div>
-
-      <div class="event-actions">
-        <button type="button" class="btn btn-primary btn-sm" data-action="save-google">
-          📅 存入 Google 行事历
-        </button>
-        <button type="button" class="btn btn-sm" data-action="quick-google">
-          ↗ 网页一键新增
-        </button>
-        <button type="button" class="btn btn-sm" data-action="download-ics">
-          ⬇ 下载 .ics
-        </button>
-        <button type="button" class="btn btn-sm btn-danger-soft" data-action="remove" style="margin-left:auto;">
-          移除
-        </button>
-      </div>
     `;
 
     // Field binding
@@ -563,6 +599,7 @@ function renderStagedEvents() {
             if (endDateInput) endDateInput.value = ev.endDate;
           }
         }
+        updateTopSaveBar();
       });
     });
 
@@ -647,55 +684,68 @@ async function saveSingleStagedToGoogle(localId, buttonEl = null) {
 }
 
 async function saveAllStagedToGoogle({ isAuto = false } = {}) {
-  if (stagedEvents.length === 0) return;
+  if (stagedEvents.length === 0 || isSavingAll) return;
   if (!gcal.isSignedIn()) {
     await handleGoogleSignIn();
     if (!gcal.isSignedIn()) return;
   }
 
-  const calId = settings.selectedCalendarId || "primary";
-  const snapshot = [...stagedEvents];
-  const createdHistEntries = [];
-  const failed = [];
+  isSavingAll = true;
+  els.topSaveBtn.disabled = true;
+  els.saveAllBtn.disabled = true;
+  els.topSaveBtn.textContent = "存入中…";
+  els.saveAllBtn.textContent = "存入中…";
 
-  for (const ev of snapshot) {
-    try {
-      const created = await gcal.createEvent(calId, ev);
-      const hist = recordHistory(ev, {
-        method: "google_api",
-        calendarId: calId,
-        googleEventId: created.id,
-        htmlLink: created.htmlLink || ""
-      });
-      createdHistEntries.push(hist);
-    } catch (err) {
-      failed.push({ ev, error: err.message });
-    }
-  }
+  try {
+    const calId = settings.selectedCalendarId || "primary";
+    const snapshot = [...stagedEvents];
+    const createdHistEntries = [];
+    const failed = [];
 
-  stagedEvents = failed.map((f) => f.ev);
-  renderStagedEvents();
-
-  if (createdHistEntries.length > 0) {
-    const prefix = isAuto ? "⚡ 已自动存入" : "✅ 已存入";
-    const summary =
-      createdHistEntries.length === 1
-        ? `${prefix}「${createdHistEntries[0].title}」`
-        : `${prefix} ${createdHistEntries.length} 笔日程至 Google 行事历`;
-    showBanner(summary, "success");
-    showToast(summary, {
-      duration: 7000,
-      undoAction: async () => {
-        for (const h of createdHistEntries) {
-          await undoGoogleEvent(h);
-        }
+    for (const ev of snapshot) {
+      try {
+        const created = await gcal.createEvent(calId, ev);
+        const hist = recordHistory(ev, {
+          method: "google_api",
+          calendarId: calId,
+          googleEventId: created.id,
+          htmlLink: created.htmlLink || ""
+        });
+        createdHistEntries.push(hist);
+      } catch (err) {
+        failed.push({ ev, error: err.message });
       }
-    });
-    refreshUpcomingEvents();
-  }
+    }
 
-  if (failed.length > 0) {
-    showBanner(`有 ${failed.length} 笔日程存入失败：${failed[0].error}`, "danger");
+    stagedEvents = failed.map((f) => f.ev);
+    renderStagedEvents();
+
+    if (createdHistEntries.length > 0) {
+      const prefix = isAuto ? "⚡ 已自动存入" : "✅ 已存入";
+      const summary =
+        createdHistEntries.length === 1
+          ? `${prefix}「${createdHistEntries[0].title}」`
+          : `${prefix} ${createdHistEntries.length} 笔日程至 Google 行事历`;
+      showBanner(summary, "success");
+      showToast(summary, {
+        duration: 7000,
+        undoAction: async () => {
+          for (const h of createdHistEntries) {
+            await undoGoogleEvent(h);
+          }
+        }
+      });
+      refreshUpcomingEvents();
+    }
+
+    if (failed.length > 0) {
+      showBanner(`有 ${failed.length} 笔日程存入失败：${failed[0].error}`, "danger");
+    }
+  } finally {
+    isSavingAll = false;
+    els.topSaveBtn.disabled = false;
+    els.saveAllBtn.disabled = false;
+    updateTopSaveBar();
   }
 }
 
@@ -1050,6 +1100,16 @@ els.exampleChips.querySelectorAll(".chip").forEach((chip) => {
 });
 
 els.saveAllBtn.addEventListener("click", () => saveAllStagedToGoogle({ isAuto: false }));
+els.topSaveBtn.addEventListener("click", () => saveAllStagedToGoogle({ isAuto: false }));
+
+els.topScrollEditBtn.addEventListener("click", () => {
+  els.stagedSection.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+els.topClearBtn.addEventListener("click", () => {
+  stagedEvents = [];
+  renderStagedEvents();
+});
 
 els.clearStagedBtn.addEventListener("click", () => {
   stagedEvents = [];

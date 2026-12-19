@@ -613,8 +613,57 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 14px;
+  margin: 0 0 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--border);
   flex-wrap: wrap;
+}
+
+/* Top Quick-Save Bar */
+.top-save-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border-radius: var(--radius);
+  border: 2px solid var(--primary);
+  background: var(--primary-soft);
+  box-shadow: var(--shadow-md);
+}
+
+.top-save-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.top-save-summary {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top-save-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 580px) {
+  .top-save-actions {
+    width: 100%;
+  }
+  .top-save-actions .btn-primary {
+    flex: 1;
+  }
 }
 
 /* Sidebar Tabs */

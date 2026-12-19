@@ -8,6 +8,7 @@ const OAUTH_SCOPES = [
 ].join(" ");
 
 const TOKEN_STORAGE_KEY = "voicecal_google_token_v1";
+const CONSENTED_CLIENT_KEY = "voicecal_google_consented_client_v1";
 
 export function buildRRule(recurrence, recurrenceUntil = "") {
   if (!recurrence || recurrence === "NONE") return null;
@@ -104,7 +105,8 @@ export class GoogleCalendarClient {
 
   _restoreToken() {
     try {
-      const raw = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+      const raw =
+        localStorage.getItem(TOKEN_STORAGE_KEY) || sessionStorage.getItem(TOKEN_STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (parsed.accessToken && parsed.expiresAt > Date.now() + 30000) {
@@ -112,9 +114,11 @@ export class GoogleCalendarClient {
         this.expiresAt = parsed.expiresAt;
         this.clientId = parsed.clientId || "";
       } else {
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
         sessionStorage.removeItem(TOKEN_STORAGE_KEY);
       }
     } catch {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
       sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     }
   }
@@ -123,25 +127,42 @@ export class GoogleCalendarClient {
     this.accessToken = token;
     this.expiresAt = Date.now() + Math.max(60, Number(expiresInSec || 3600) - 60) * 1000;
     this.clientId = clientId;
-    sessionStorage.setItem(
-      TOKEN_STORAGE_KEY,
-      JSON.stringify({
-        accessToken: this.accessToken,
-        expiresAt: this.expiresAt,
-        clientId: this.clientId
-      })
-    );
+    const serialized = JSON.stringify({
+      accessToken: this.accessToken,
+      expiresAt: this.expiresAt,
+      clientId: this.clientId
+    });
+    try {
+      localStorage.setItem(TOKEN_STORAGE_KEY, serialized);
+      localStorage.setItem(CONSENTED_CLIENT_KEY, clientId);
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    } catch {
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, serialized);
+    }
+  }
+
+  _hasConsentedBefore(clientId) {
+    try {
+      return localStorage.getItem(CONSENTED_CLIENT_KEY) === clientId;
+    } catch {
+      return false;
+    }
   }
 
   isSignedIn() {
     return Boolean(this.accessToken && this.expiresAt > Date.now() + 15000);
   }
 
-  signIn(clientId) {
+  signIn(clientId, { forceAccountSelect = false } = {}) {
     const trimmed = (clientId || "").trim();
     if (!trimmed) {
       return Promise.reject(new Error("请先在「设定」中填入 Google OAuth Client ID。"));
     }
+
+    // Only request full "consent" on the very first authorization for this Client ID.
+    // On subsequent renewals, use prompt="" so Google skips the "unverified app" & consent screen!
+    const hasConsented = this._hasConsentedBefore(trimmed);
+    const promptMode = forceAccountSelect ? "select_account" : hasConsented ? "" : "consent";
 
     const startOAuth = () =>
       new Promise((resolve, reject) => {
@@ -172,7 +193,7 @@ export class GoogleCalendarClient {
               reject(new Error(hint));
             }
           });
-          tokenClient.requestAccessToken({ prompt: this.accessToken ? "" : "consent" });
+          tokenClient.requestAccessToken({ prompt: promptMode });
         } catch (err) {
           reject(err);
         }
@@ -185,12 +206,16 @@ export class GoogleCalendarClient {
     return loadGisScript().then(startOAuth);
   }
 
-  signOut() {
+  signOut({ revoke = false } = {}) {
     const token = this.accessToken;
     this.accessToken = null;
     this.expiresAt = 0;
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
     sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-    if (token && window.google?.accounts?.oauth2?.revoke) {
+    if (revoke) {
+      localStorage.removeItem(CONSENTED_CLIENT_KEY);
+    }
+    if (revoke && token && window.google?.accounts?.oauth2?.revoke) {
       try {
         window.google.accounts.oauth2.revoke(token, () => {});
       } catch {
